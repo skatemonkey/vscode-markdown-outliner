@@ -109,6 +109,8 @@ function example() {
 
 Hover each heading below (H2 through H6) to reveal its toggle. Collapse it and move away: the toggle stays visible. Clicking or selecting the heading text should keep the section open.
 
+Compare the compact heading-to-content gaps here, under the H1 title, and above the list and code examples. Fold and reopen a heading to check that its spacing stays consistent.
+
 ### Level 3 Heading
 
 #### Level 4 Heading

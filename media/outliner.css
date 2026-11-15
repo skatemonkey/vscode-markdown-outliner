@@ -1,5 +1,15 @@
 /* Markdown Outliner Styles */
 
+/* Halve VS Code's 16px content gap and reduce the 24px section gap to 16px. */
+h1, h2, h3, h4, h5, h6 {
+  margin-bottom: 8px;
+}
+
+/* H1 keeps VS Code's zero top margin, including the opening page title. */
+h2, h3, h4, h5, h6 {
+  margin-top: 16px;
+}
+
 /* Toggle button base styles */
 .outliner-toggle {
   display: flex;
@@ -119,11 +129,7 @@
   display: none !important;
 }
 
-/* Collapsed state indicators */
-.outliner-heading.collapsed {
-  margin-bottom: 0.5em;
-}
-
+/* Collapsed list items do not add trailing space. Headings keep their normal gaps. */
 .outliner-list-item.collapsed {
   margin-bottom: 0;
 }

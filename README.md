@@ -31,6 +31,8 @@ A VSCode extension that adds collapsible sections to the markdown preview, makin
 
 ### Headings
 
+Headings use compact spacing before their content while retaining separation between sections, whether expanded or collapsed.
+
 When you collapse a heading, all content up to the next heading of the same or higher level will be hidden. Headings inside list items use the list item's folding control.
 
 Example:
