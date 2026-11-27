@@ -169,6 +169,8 @@ jsdom does not verify real browser geometry or VS Code preview updates, so use t
   2. Run command: "Developer: Open Webview Developer Tools"
   3. Check the Console tab for any errors
 
+If every Markdown preview opens blank, open **Developer: Toggle Developer Tools** before restarting and check the Console. A `CacheStorage` error together with `ERR_FAILED` for `markdown-language-features/media/index.js` means VS Code could not load its built-in Markdown renderer. Choose **Markdown Preview → Text Editor** to read the source immediately. Try **Developer: Reload Window**, then fully quit and reopen VS Code if needed.
+
 ## Installation
 
 ### From VSCode Marketplace
@@ -196,6 +198,8 @@ code --install-extension markdown-outliner-0.1.0.vsix
 ## Requirements
 
 - VSCode 1.109.0 or higher
+
+Folding and navigation also work in Restricted Mode when you open a file outside a trusted folder.
 
 ## Known Issues
 
@@ -230,11 +234,11 @@ There are two execution environments: the VS Code extension host and the preview
 
 ### Preview Initialization and Saved State
 
-Initialization adds controls and restores collapsed state. A `MutationObserver` processes changing preview content. Keep processing safe to repeat without adding duplicate controls.
+Initialization adds controls and restores collapsed state. During live edits, a `MutationObserver` updates the edited list items, new blocks, and sections whose heading boundaries changed. Inserting or renumbering an ordered item recalculates marker widths within its own list. If VS Code strips a fold button from a surviving element, the outliner reattaches the existing button and restores its fold state.
 
 Collapsed state is stored in `localStorage` under `markdown-outliner-state`. Element keys combine the tag, parent tag, and first 100 characters of text after removing toggles. They contain no explicit document ID.
 
-The TOC is a separate preview script and stylesheet registered in `package.json`. It calls `window.markdownOutliner.revealHeading(heading)` when navigating; folding state remains owned by the outliner. It has a temporary hover overlay and a persistent sidebar mode, saved as `floating` or `sidebar` under `markdown-outliner-toc-mode`. The preferred sidebar width is saved under `markdown-outliner-toc-width`; viewport changes clamp its displayed size without replacing that preference. Hover and search state are never saved, and the old `markdown-outliner-toc-open` preference is ignored. Search filters the outline only and is reapplied when headings change. Only sidebar mode adds the body class that reserves space on wide previews. Its observer ignores extension controls, and reloading its script disposes the previous instance, listeners, resize gesture, and pending hover timer. Controls marked with `data-outliner-ui` are excluded from folding.
+The TOC is a separate preview script and stylesheet registered in `package.json`. It calls `window.markdownOutliner.revealHeading(heading)` when navigating; folding state remains owned by the outliner. It has a temporary hover overlay and a persistent sidebar mode, saved as `floating` or `sidebar` under `markdown-outliner-toc-mode`. The preferred sidebar width is saved under `markdown-outliner-toc-width`; viewport changes clamp its displayed size without replacing that preference. Hover and search state are never saved, and the old `markdown-outliner-toc-open` preference is ignored. The TOC keeps one entry per heading. Live heading edits update the affected labels, order, and search results while preserving the current query. Only sidebar mode adds the body class that reserves space on wide previews. Its observer ignores extension controls, and reloading its script disposes the previous instance, listeners, resize gesture, and pending hover timer. Controls marked with `data-outliner-ui` are excluded from folding.
 
 The page layout feature is another independent preview script and stylesheet. It sizes the existing `.markdown-body` without wrapping or moving Markdown nodes. `markdown-outliner-document-width` stores a preferred pixel width or `full`; a smaller preview clamps only the displayed width. CSS accounts for the TOC's existing sidebar class and width variable. The layout script observes body changes to update slider bounds and emits `markdown-outliner.layoutChanged` so the TOC can refresh its active heading after text reflows. Both scripts work in either load order. Reloading the layout script disposes its previous controls and listeners.
 

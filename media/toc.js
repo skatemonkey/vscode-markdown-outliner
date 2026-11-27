@@ -12,14 +12,18 @@
   const MAX_WIDTH = 560;
   const HEADING_SELECTOR = 'h1, h2, h3, h4, h5, h6';
   const UI_SELECTOR = '[data-outliner-ui]';
+  const CONTROL_SELECTOR = UI_SELECTOR + ', .outliner-heading-gutter, .outliner-list-gutter';
   const DESTINATION_CLASS = 'outliner-toc-destination';
   let root, panel, navigation, rail, marks, closeButton, sidebarButton;
   let resizeHandle, titleRow, searchRow, searchInput, emptyResults;
   let entries = [];
+  const entriesByHeading = new Map();
+  const changedHeadings = new Set();
+  const movedHeadings = new Set();
+  let contextsDirty = true;
   let activeHeading = null;
   let observer = null;
   let frame = null;
-  let needsRefresh = false;
   let started = false;
   let disposed = false;
   let pinned = readPreference();
@@ -72,7 +76,7 @@
     resizeHandle.setAttribute('aria-valuemax', String(max));
     resizeHandle.setAttribute('aria-valuenow', String(width));
     resizeHandle.setAttribute('aria-valuetext', `${width} pixels`);
-    schedule(false);
+    schedule();
   }
 
   function saveSidebarWidth() {
@@ -234,7 +238,7 @@
     entry.button.title = context ? `${entry.label}\n${context}` : entry.label;
   }
 
-  function filterEntries(resetScroll = false) {
+  function filterEntries(resetScroll = false, affected = new Set(entries)) {
     const title = entries.find(entry => entry.isTitle);
     const showTitle = !!title && !searchOpen;
     titleRow.hidden = !showTitle;
@@ -245,9 +249,20 @@
       if (title.button.parentElement !== container) container.prepend(title.button);
     }
     const words = searchOpen ? searchInput.value.trim().split(/\s+/).filter(Boolean) : [];
+    if (words.length && contextsDirty) {
+      const contexts = searchContexts(entries);
+      for (const entry of entries) {
+        const context = contexts.get(entry.heading) || '';
+        if (context !== entry.context) {
+          entry.context = context;
+          affected.add(entry);
+        }
+      }
+      contextsDirty = false;
+    }
     const patterns = [...new Set(words)].map(word =>
       new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'));
-    entries.forEach(entry => {
+    affected.forEach(entry => {
       const ranges = searchRanges(entry.label, patterns);
       entry.button.hidden = ranges === null;
       renderSearchEntry(entry, ranges, ranges?.length ? entry.context : '');
@@ -373,7 +388,7 @@
       closeSearch();
       rail.focus({ preventScroll: true });
     }
-    schedule(false);
+    schedule();
   }
 
   function dismiss() {
@@ -441,6 +456,7 @@
     emptyResults.setAttribute('role', 'status');
     emptyResults.textContent = 'No matching headings';
     emptyResults.hidden = true;
+    navigation.appendChild(emptyResults);
     sidebarButton = document.createElement('button');
     sidebarButton.type = 'button';
     sidebarButton.className = 'outliner-toc-mode-button outliner-toc-sidebar-button';
@@ -501,64 +517,118 @@
     return copy.textContent.replace(/\s+/g, ' ').trim() || 'Untitled section';
   }
 
-  function refresh() {
-    if (disposed) return;
-    if (destinationHeading && !destinationHeading.isConnected) clearDestinationHighlight();
-    if (!root?.isConnected) createShell();
-    const headings = Array.from(document.querySelectorAll(HEADING_SELECTOR))
-      .filter(heading => !heading.closest(UI_SELECTOR));
-    const next = headings.map(heading => ({
-      heading,
-      label: headingText(heading),
-      level: Number(heading.tagName[1])
-    }));
+  function createEntry(heading, label) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'outliner-toc-item';
+    button.addEventListener('click', () => navigate(heading));
+    const mark = document.createElement('span');
+    mark.className = 'outliner-toc-mark';
+    return { heading, label, level: Number(heading.tagName[1]), button, mark, context: '' };
+  }
 
-    // Folding changes controls and classes, not the outline. Preserve focus and
-    // the TOC's scroll position unless headings actually changed.
-    const unchanged = next.length === entries.length && next.every((entry, index) =>
-      entry.heading === entries[index].heading && entry.label === entries[index].label &&
-      entry.level === entries[index].level && entries[index].button.isConnected && entries[index].mark.isConnected);
-    if (!unchanged) {
-      const focusedHeading = entries.find(entry => entry.button === document.activeElement)?.heading;
-      const scrollTop = navigation.scrollTop;
-      const titleHeading = next[0]?.level === 1 && next.filter(entry => entry.level === 1).length === 1
-        ? next[0].heading : null;
-      const baseLevel = titleHeading ? 2 : next.reduce((level, entry) => Math.min(level, entry.level), 6);
-      const fragment = document.createDocumentFragment();
-      const railFragment = document.createDocumentFragment();
-      const contexts = searchContexts(next);
-      titleRow.replaceChildren();
-      entries = next.map(entry => {
-        const isTitle = entry.heading === titleHeading;
-        const depth = String(Math.max(0, entry.level - baseLevel));
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'outliner-toc-item';
-        button.style.setProperty('--toc-depth', depth);
-        button.textContent = entry.label;
-        button.title = entry.label;
-        button.addEventListener('click', () => navigate(entry.heading));
-        fragment.appendChild(button);
-        const mark = document.createElement('span');
-        mark.className = 'outliner-toc-mark';
-        mark.style.setProperty('--toc-depth', depth);
-        railFragment.appendChild(mark);
-        return { ...entry, isTitle, button, mark, context: contexts.get(entry.heading) || '' };
-      });
-      navigation.replaceChildren(fragment, emptyResults);
-      marks.replaceChildren(railFragment);
-      marks.style.setProperty('--toc-count', String(entries.length));
-      navigation.scrollTop = scrollTop;
-      filterEntries();
-      const focusedEntry = entries.find(entry => entry.heading === focusedHeading && !entry.button.hidden);
-      if (focusedEntry) {
-        focusedEntry.button.focus({ preventScroll: true });
-        // Replacing the focused title/entry fires focusout before it is restored.
+  function orderEntries(moved) {
+    const kept = entries.filter(entry => !moved.has(entry.heading));
+    const inserted = [];
+    for (const heading of moved) {
+      const entry = entriesByHeading.get(heading);
+      if (entry) inserted.push(entry);
+    }
+    const precedes = (a, b) => a.heading.compareDocumentPosition(b.heading) & Node.DOCUMENT_POSITION_FOLLOWING;
+    inserted.sort((a, b) => precedes(a, b) ? -1 : 1);
+    // Only the moved headings need ordering. The retained entries are already sorted.
+    entries = [];
+    let i = 0;
+    for (const entry of inserted) {
+      let lo = i, hi = kept.length;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (precedes(kept[mid], entry)) lo = mid + 1;
+        else hi = mid;
+      }
+      while (i < lo) entries.push(kept[i++]);
+      entries.push(entry);
+    }
+    entries = entries.concat(kept.slice(i));
+    const title = entries[0]?.level === 1 && entries.filter(entry => entry.level === 1).length === 1
+      ? entries[0] : null;
+    const baseLevel = title ? 2 : entries.reduce((level, entry) => Math.min(level, entry.level), 6);
+    let nextButton = emptyResults;
+    let nextMark = null;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i];
+      const titleChanged = entry.isTitle !== (entry === title);
+      entry.isTitle = entry === title;
+      const depth = Math.max(0, entry.level - baseLevel);
+      if (depth !== entry.depth) {
+        entry.depth = depth;
+        entry.mark.style.setProperty('--toc-depth', String(depth));
+        entry.button.style.setProperty('--toc-depth', String(depth));
+      }
+      const container = entry.isTitle && !searchOpen ? titleRow : navigation;
+      const before = container === titleRow ? null : nextButton;
+      if ((titleChanged || moved.has(entry.heading)) &&
+          (entry.button.parentElement !== container || entry.button.nextElementSibling !== before)) {
+        container.insertBefore(entry.button, before);
+      }
+      if (container === navigation) nextButton = entry.button;
+      if (moved.has(entry.heading) && (entry.mark.parentElement !== marks || entry.mark.nextElementSibling !== nextMark)) {
+        marks.insertBefore(entry.mark, nextMark);
+      }
+      nextMark = entry.mark;
+    }
+    marks.style.setProperty('--toc-count', String(entries.length));
+  }
+
+  function updateEntries(headings, moved) {
+    const affected = new Set();
+    const focused = document.activeElement;
+    const entryHadFocus = focused?.classList.contains('outliner-toc-item');
+    for (const heading of headings) {
+      const entry = entriesByHeading.get(heading);
+      if (!heading.isConnected || heading.ownerDocument !== document || heading.closest(UI_SELECTOR)) {
+        if (entry) {
+          entry.button.remove();
+          entry.mark.remove();
+          entriesByHeading.delete(heading);
+          moved.add(heading);
+        }
+        continue;
+      }
+      const label = headingText(heading);
+      if (!entry) {
+        const added = createEntry(heading, label);
+        entriesByHeading.set(heading, added);
+        affected.add(added);
+        moved.add(heading);
+      } else if (entry.label !== label) {
+        entry.label = label;
+        affected.add(entry);
+      }
+    }
+    if (moved.size) orderEntries(moved);
+    if (affected.size || moved.size) {
+      contextsDirty = true;
+      filterEntries(false, affected);
+      if (entryHadFocus && document.activeElement !== focused) {
+        if (focused.isConnected && !focused.hidden) focused.focus({ preventScroll: true });
+        else if (searchOpen) searchInput.focus({ preventScroll: true });
         cancelClose();
       }
-      else if (focusedHeading && searchOpen) searchInput.focus({ preventScroll: true });
-      activeHeading = null;
     }
+  }
+
+  // An explicit refresh or a replaced shell may have missed mutation records.
+  function refresh() {
+    if (disposed) return;
+    if (!root?.isConnected) {
+      entriesByHeading.clear();
+      entries = [];
+      activeHeading = null;
+      createShell();
+    }
+    const all = new Set([...entriesByHeading.keys(), ...document.querySelectorAll(HEADING_SELECTOR)]);
+    updateEntries(all, all);
     updateVisibility();
     updateActiveHeading();
   }
@@ -621,17 +691,18 @@
 
   function setActiveHeading(heading) {
     if (activeHeading === heading) return;
+    const previous = entriesByHeading.get(activeHeading);
+    previous?.button.removeAttribute('aria-current');
+    previous?.mark.classList.remove('is-active');
     activeHeading = heading;
-    entries.forEach(entry => {
-      if (entry.heading === heading) entry.button.setAttribute('aria-current', 'location');
-      else entry.button.removeAttribute('aria-current');
-      entry.mark.classList.toggle('is-active', entry.heading === heading);
-    });
+    const current = entriesByHeading.get(heading);
+    current?.button.setAttribute('aria-current', 'location');
+    current?.mark.classList.add('is-active');
     revealActiveEntry();
   }
 
   function revealActiveEntry() {
-    const button = entries.find(entry => entry.heading === activeHeading)?.button;
+    const button = entriesByHeading.get(activeHeading)?.button;
     // Reading progress must not move the result list while a query is being used.
     if (!button || button.hidden || searchOpen || !(pinned || floatingOpen)) return;
     revealEntry(button);
@@ -647,7 +718,7 @@
   }
 
   function updateActiveHeading() {
-    if (!entries.length) return;
+    if (!entries.length) return setActiveHeading(null);
     let current = null;
     const atBottom = document.documentElement.scrollHeight > window.innerHeight &&
       window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
@@ -660,26 +731,29 @@
     setActiveHeading(current);
   }
 
-  function schedule(refreshHeadings) {
+  function schedule() {
     if (disposed) return;
-    needsRefresh = needsRefresh || refreshHeadings;
     if (frame !== null) return;
     frame = requestAnimationFrame(() => {
       frame = null;
-      const rebuild = needsRefresh;
-      needsRefresh = false;
-      if (rebuild) refresh();
-      else updateActiveHeading();
+      if (destinationHeading && !destinationHeading.isConnected) clearDestinationHighlight();
+      if (!root?.isConnected) refresh();
+      else {
+        if (changedHeadings.size) updateEntries(changedHeadings, movedHeadings);
+        if (movedHeadings.size) updateVisibility();
+        updateActiveHeading();
+      }
+      changedHeadings.clear();
+      movedHeadings.clear();
     });
   }
 
   function onLayoutChange(event) {
     if (destinationPending && event.type === 'scroll') queueDestinationHighlight();
-    schedule(false);
+    schedule();
   }
   function onWindowResize() { applySidebarWidth(); }
   function onWindowBlur() { finishResize(true); }
-  function onPreviewUpdate() { schedule(true); }
   function onOutsidePointerDown(event) {
     if (floatingOpen && !root.contains(event.target)) closeFloating();
   }
@@ -693,12 +767,28 @@
   }
 
   function onMutations(records) {
+    function moved(heading) {
+      changedHeadings.add(heading);
+      movedHeadings.add(heading);
+    }
     for (const record of records) {
       const element = record.target.nodeType === Node.ELEMENT_NODE
         ? record.target : record.target.parentElement;
-      if (element?.closest(UI_SELECTOR)) continue;
-      if (element?.closest('.outliner-heading-gutter, .outliner-list-gutter')) continue;
-      schedule(record.type !== 'attributes');
+      if (!element || element.closest(CONTROL_SELECTOR)) continue;
+      if (record.type === 'childList') {
+        const nodes = [...record.addedNodes, ...record.removedNodes].filter(node => !node.matches?.(CONTROL_SELECTOR));
+        if (!nodes.length && root?.isConnected) continue;
+        const owner = element.closest(HEADING_SELECTOR);
+        if (owner && nodes.length) changedHeadings.add(owner);
+        for (const node of nodes) {
+          if (node.matches?.(HEADING_SELECTOR)) moved(node);
+          if (node.firstElementChild) node.querySelectorAll(HEADING_SELECTOR).forEach(moved);
+        }
+      } else if (record.type === 'characterData' || record.attributeName === 'alt') {
+        const heading = element.closest(HEADING_SELECTOR);
+        if (heading) changedHeadings.add(heading);
+      }
+      schedule();
     }
   }
 
@@ -709,13 +799,13 @@
     observer = new MutationObserver(onMutations);
     observer.observe(document.body, {
       childList: true, subtree: true, characterData: true,
-      attributes: true, attributeFilter: ['class', 'hidden', 'open']
+      attributes: true, attributeFilter: ['class', 'hidden', 'open', 'alt']
     });
     window.addEventListener('scroll', onLayoutChange, { passive: true });
     window.addEventListener('resize', onWindowResize);
     window.addEventListener('markdown-outliner.layoutChanged', onLayoutChange);
     window.addEventListener('blur', onWindowBlur);
-    window.addEventListener('vscode.markdown.updateContent', onPreviewUpdate);
+    window.addEventListener('vscode.markdown.updateContent', schedule);
     document.addEventListener('load', onLayoutChange, true);
     document.addEventListener('pointerdown', onOutsidePointerDown);
     document.addEventListener('keydown', onDocumentKeyDown);
@@ -732,7 +822,7 @@
     window.removeEventListener('resize', onWindowResize);
     window.removeEventListener('markdown-outliner.layoutChanged', onLayoutChange);
     window.removeEventListener('blur', onWindowBlur);
-    window.removeEventListener('vscode.markdown.updateContent', onPreviewUpdate);
+    window.removeEventListener('vscode.markdown.updateContent', schedule);
     document.removeEventListener('DOMContentLoaded', init);
     document.removeEventListener('load', onLayoutChange, true);
     document.removeEventListener('pointerdown', onOutsidePointerDown);

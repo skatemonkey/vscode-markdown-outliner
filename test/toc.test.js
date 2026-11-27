@@ -416,6 +416,211 @@ test('folding does not rebuild the TOC or move keyboard focus', async () => {
   expect(button.textContent).toBe('Title');
 });
 
+test('outline search skips folding scans and a simultaneous Markdown edit still gets folding controls', async () => {
+  setup('<h1>Plan</h1><h2>Tasks</h2><ol start="9"><li>Existing task</li></ol>');
+  const observer = window.markdownOutliner._test.observeContent();
+  try {
+    const list = document.querySelector('ol');
+    const markerStyle = jest.spyOn(list.firstElementChild.style, 'setProperty');
+    const scan = jest.spyOn(document, 'querySelectorAll');
+    rail().focus();
+    press('/');
+    filter('tasks');
+    await flushUpdates();
+    expect(visibleItems().map(item => item.textContent)).toEqual(['Tasks']);
+    expect(scan).not.toHaveBeenCalledWith('li');
+    expect(scan).not.toHaveBeenCalledWith('ul, ol');
+
+    filter('plan');
+    list.insertAdjacentHTML('beforeend', '<li>New task<ul><li>Detail</li></ul></li>');
+    await flushUpdates();
+    const added = list.lastElementChild;
+    expect(added.style.getPropertyValue('--outliner-item-marker-width')).toBe('3ch');
+    expect(markerStyle).not.toHaveBeenCalled();
+    expect(scan).not.toHaveBeenCalledWith('li');
+    added.querySelector('.outliner-list-toggle').click();
+    await flushUpdates();
+    expect(added.querySelector('ul').classList.contains('outliner-hidden')).toBe(true);
+    expect(scan).not.toHaveBeenCalledWith('li');
+
+    list.start = 99;
+    await flushUpdates();
+    expect(added.style.getPropertyValue('--outliner-item-marker-width')).toBe('4ch');
+  } finally {
+    observer.disconnect();
+  }
+});
+
+test('preview updates can replace the document or remove a fold control', async () => {
+  setup('<h1>Original</h1><p>Body</p>');
+  const observer = window.markdownOutliner._test.observeContent();
+  try {
+    document.body.innerHTML = '<div class="markdown-body"><h2>Replacement</h2><p>New text</p></div>';
+    await flushUpdates();
+    const heading = document.querySelector('h2');
+    heading.querySelector('.outliner-heading-gutter').remove();
+    await flushUpdates();
+    const buttons = heading.querySelectorAll('.outliner-toggle');
+    expect(buttons).toHaveLength(1);
+    buttons[0].click();
+    expect(document.querySelector('p').classList.contains('outliner-hidden')).toBe(true);
+  } finally {
+    observer.disconnect();
+  }
+});
+
+test('a one-line list edit and a heading rename leave unrelated source and outline nodes alone', async () => {
+  setup('<h1>Plan</h1><section><h2>Today</h2><ul><li>Task<ul><li>Detail</li></ul></li></ul></section>' +
+    '<section id="other"><h2>Tomorrow</h2><ol><li>Other task<ul><li>Other detail</li></ul></li></ol></section>');
+  const observer = window.markdownOutliner._test.observeContent();
+  const untouched = document.getElementById('other');
+  const [title, today, tomorrow] = items();
+  const changes = [];
+  const watch = new MutationObserver(records => changes.push(...records));
+  const options = { subtree: true, childList: true, characterData: true, attributes: true };
+  watch.observe(untouched, options);
+  watch.observe(tomorrow, options);
+  try {
+    const cloneOtherHeading = jest.spyOn(untouched.querySelector('h2'), 'cloneNode');
+    const visitOtherItem = jest.spyOn(untouched.querySelector('li'), 'querySelector');
+    const scan = jest.spyOn(document, 'querySelectorAll');
+    const leaf = document.querySelector('section li li');
+    leaf.firstChild.data = 'Edited detail';
+    window.dispatchEvent(new Event('vscode.markdown.updateContent'));
+    await flushUpdates();
+    const currentHeading = document.querySelector('section h2');
+    currentHeading.lastChild.data = 'Today revised';
+    await flushUpdates();
+    expect(scan).not.toHaveBeenCalled();
+    expect(cloneOtherHeading).not.toHaveBeenCalled();
+    expect(visitOtherItem).not.toHaveBeenCalled();
+    expect(changes).toHaveLength(0);
+    const after = items();
+    expect(after[0]).toBe(title);
+    expect(after[1]).toBe(today);
+    expect(after[1].textContent).toBe('Today revised');
+    expect(after[2]).toBe(tomorrow);
+  } finally {
+    observer.disconnect();
+    watch.disconnect();
+  }
+});
+
+test('inserting and removing a section boundary repairs the surrounding folds', async () => {
+  setup('<h2 id="parent">Parent</h2><p>First</p><h3 id="child">Child</h3><p id="tail">Body</p><h2 id="end">End</h2>');
+  const observer = window.markdownOutliner._test.observeContent();
+  try {
+    fold('parent');
+    const tail = document.getElementById('tail');
+    tail.insertAdjacentHTML('beforebegin', '<h2 id="peer">New peer</h2>');
+    await flushUpdates();
+    expect(document.getElementById('child').classList.contains('outliner-hidden')).toBe(true);
+    expect(tail.classList.contains('outliner-hidden')).toBe(false);
+    document.getElementById('peer').remove();
+    await flushUpdates();
+    expect(tail.classList.contains('outliner-hidden')).toBe(true);
+    const end = document.getElementById('end');
+    const paragraph = document.createElement('p');
+    end.after(paragraph);
+    await flushUpdates();
+    expect(end.querySelector('.outliner-toggle')).not.toBeNull();
+    paragraph.remove();
+    await flushUpdates();
+    expect(end.querySelector('.outliner-toggle')).toBeNull();
+  } finally { observer.disconnect(); }
+});
+
+test('a list item gains and loses its fold as its own blocks change', async () => {
+  setup('<h1>Lists</h1><ul><li id="owner">Task</li></ul>');
+  const observer = window.markdownOutliner._test.observeContent();
+  try {
+    const owner = document.getElementById('owner');
+    owner.insertAdjacentHTML('beforeend', '<p>Extra</p>');
+    await flushUpdates();
+    owner.querySelector('.outliner-toggle').click();
+    owner.insertAdjacentHTML('beforeend', '<blockquote>Another</blockquote>');
+    await flushUpdates();
+    expect(owner.querySelector('blockquote').classList.contains('outliner-hidden')).toBe(true);
+    owner.querySelectorAll('p, blockquote').forEach(block => block.remove());
+    await flushUpdates();
+    expect(owner.classList.contains('collapsed')).toBe(false);
+    expect(owner.querySelector('.outliner-toggle')).toBeNull();
+  } finally { observer.disconnect(); }
+});
+
+test('removing adjacent headings in one edit reveals the full former section', async () => {
+  setup('<h2 id="before">Before</h2><h1 id="parent">Parent</h1><h3 id="child">Child</h3>' +
+    '<h2 id="later">Later</h2><p>Body</p><h1>End</h1>');
+  const observer = window.markdownOutliner._test.observeContent();
+  try {
+    fold('parent');
+    document.getElementById('parent').remove();
+    document.getElementById('child').remove();
+    await flushUpdates();
+    expect(document.getElementById('later').classList.contains('outliner-hidden')).toBe(false);
+    expect(document.querySelector('p').classList.contains('outliner-hidden')).toBe(false);
+    expect(document.getElementById('before').querySelector('.outliner-toggle')).toBeNull();
+  } finally { observer.disconnect(); }
+});
+
+test('moving a heading reorders its existing outline button and keeps keyboard focus', async () => {
+  setup('<h1>Title</h1><h2 id="first">First</h2><p>First body</p><h2 id="second">Second</h2><p>Second body</p>');
+  rail().click();
+  const [title, first, second] = items();
+  second.focus();
+  document.getElementById('first').before(document.getElementById('second'));
+  await flushUpdates();
+  expect(items()).toEqual([title, second, first]);
+  expect(document.activeElement).toBe(second);
+});
+
+test('reversed list edits update dependent marker widths without visiting a neighboring list', async () => {
+  setup('<ol reversed start="10"><li>A</li><li>B</li><li>C</li></ol><ol><li>Separate list</li></ol>');
+  const observer = window.markdownOutliner._test.observeContent();
+  try {
+    const [list, separate] = document.querySelectorAll('ol');
+    const outside = jest.spyOn(separate.firstElementChild.style, 'setProperty');
+    const widths = () => Array.from(list.children, item => item.style.getPropertyValue('--outliner-item-marker-width'));
+    expect(widths()).toEqual(['3ch', '2ch', '2ch']);
+    list.children[1].value = 100;
+    await flushUpdates();
+    expect(widths()).toEqual(['3ch', '4ch', '3ch']);
+    list.removeAttribute('start');
+    list.firstElementChild.remove();
+    await flushUpdates();
+    expect(widths()).toEqual(['4ch', '3ch']);
+    list.firstElementChild.removeAttribute('value');
+    await flushUpdates();
+    expect(widths()).toEqual(['2ch', '2ch']);
+    expect(outside).not.toHaveBeenCalled();
+  } finally { observer.disconnect(); }
+});
+
+test('a renderer patch restores stripped controls and numbering without rebuilding unchanged items', async () => {
+  setup('<h1>Plan</h1><ol start="10"><li>Parent<ul><li>Child</li></ul></li></ol>');
+  const observer = window.markdownOutliner._test.observeContent();
+  try {
+    const list = document.querySelector('ol');
+    const item = list.firstElementChild;
+    const button = item.querySelector('.outliner-toggle');
+    button.click();
+    const subtreeRead = jest.spyOn(item, 'cloneNode');
+    button.parentElement.remove();
+    list.removeAttribute('class');
+    item.removeAttribute('class');
+    item.removeAttribute('style');
+    window.dispatchEvent(new Event('vscode.markdown.updateContent'));
+    await flushUpdates();
+    expect(item.querySelector('.outliner-toggle')).toBe(button);
+    expect(list.classList.contains('outliner-list')).toBe(true);
+    expect(item.classList.contains('collapsed')).toBe(true);
+    expect(item.style.getPropertyValue('--outliner-item-marker-width')).toBe('3ch');
+    expect(subtreeRead).not.toHaveBeenCalled();
+    button.click();
+    expect(item.querySelector('ul').classList.contains('outliner-hidden')).toBe(false);
+  } finally { observer.disconnect(); }
+});
+
 test('empty documents hide both controls, and adding a heading makes the TOC available', async () => {
   setup('<p>No headings</p>');
   expect(document.querySelector('.outliner-toc').hidden).toBe(true);
