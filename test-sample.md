@@ -63,6 +63,31 @@ Here's a nested list that should have collapse controls:
   - Second level item 2.2
 - First level item 3
 
+### Folding images in lists
+
+Collapse both examples under **Screenshots**. Their labels should sit one line apart, like ordinary bullets. Open either one to reveal its image and notes.
+
+- Screenshots
+  - First example
+
+    ![Markdown Outliner preview](doc/screenshot.png)
+    - Find a heading toggle.
+    - Find a list toggle.
+  - Second example
+
+    ![Markdown Outliner preview](doc/screenshot.png)
+    - Compare the heading and list markers.
+
+Try the same with these numbered steps. When both are folded, the numbers should stay on consecutive lines.
+
+1. Inspect the preview
+
+   ![Markdown Outliner preview](doc/screenshot.png)
+2. Review the controls
+
+   ![Markdown Outliner preview](doc/screenshot.png)
+   - Locate a triangle next to a label.
+
 ### Separate bullet and numbered lists
 
 All outer-level bullet and number markers should start at the same edge, both expanded and collapsed. Collapse **Parent bullet**: only its nested bullets should hide; the separate lists should stay visible and keep their alignment. The folding triangle sits close to the left of each marker.

@@ -326,6 +326,30 @@ describe('Markdown Outliner - Regression Protection', () => {
     expect(parent.querySelectorAll('.outliner-list-toggle')).toHaveLength(1);
   });
 
+  test.each(['ul', 'ol'])('collapsed %s image items have compact labels and reopen independently', (tag) => {
+    setupTestDocument(`<${tag}>
+      <li><p>First example</p><p><img src="first.png" alt="First chart"></p><ul><li>Detail</li></ul></li>
+      <li><p>Second example</p><p><img src="second.png" alt="Second chart"></p></li>
+    </${tag}>`);
+    const [first, second] = document.querySelectorAll('body > ul > li, body > ol > li');
+    const labelMargin = item => getComputedStyle(item.querySelector('p')).marginBlock;
+    const expandedMargin = labelMargin(first);
+
+    for (const item of [first, second]) {
+      click(getListToggle(item));
+      expect(labelMargin(item)).toBe('0');
+      expect(isHidden(item.querySelector('img').parentElement)).toBe(true);
+    }
+    expect(isHidden(first.querySelector('ul'))).toBe(true);
+
+    click(getListToggle(first));
+    expect(labelMargin(first)).toBe(expandedMargin);
+    expect(isHidden(first.querySelector('img').parentElement)).toBe(false);
+    expect(isHidden(first.querySelector('ul'))).toBe(false);
+    expect(labelMargin(second)).toBe('0');
+    expect(isHidden(second.querySelector('img').parentElement)).toBe(true);
+  });
+
   test('list toggle stays with leading text when a blockquote follows it', () => {
     setupTestDocument(`
       <ul>
