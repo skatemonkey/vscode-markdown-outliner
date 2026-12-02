@@ -66,6 +66,11 @@ h2, h3, h4, h5, h6 {
   margin-block: 0.35em;
 }
 
+/* Opening an item adds space below its label for the revealed content. */
+.outliner-list-item > .outliner-list-gutter + p {
+  margin-block-start: 0;
+}
+
 /* A paragraph label in a folded item occupies the same line as a tight list label. */
 .outliner-list-item.collapsed > p {
   margin-block: 0;

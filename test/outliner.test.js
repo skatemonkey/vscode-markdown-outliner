@@ -342,6 +342,12 @@ describe('Markdown Outliner - Regression Protection', () => {
     }
     expect(isHidden(first.querySelector('ul'))).toBe(true);
 
+    click(getListToggle(second));
+    expect(getComputedStyle(second.querySelector('p')).marginBlockStart).toBe('0');
+    expect(isHidden(second.querySelector('img').parentElement)).toBe(false);
+    expect(isHidden(first.querySelector('img').parentElement)).toBe(true);
+    click(getListToggle(second));
+
     click(getListToggle(first));
     expect(labelMargin(first)).toBe(expandedMargin);
     expect(isHidden(first.querySelector('img').parentElement)).toBe(false);

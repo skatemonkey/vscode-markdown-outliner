@@ -65,7 +65,7 @@ Here's a nested list that should have collapse controls:
 
 ### Folding images in lists
 
-Collapse both examples under **Screenshots**. Their labels should sit one line apart, like ordinary bullets. Open either one to reveal its image and notes.
+Collapse both examples under **Screenshots**. Their labels should sit one line apart, like ordinary bullets. Open **Second example**. Its label should stay on the same line while its image and notes appear below.
 
 - Screenshots
   - First example
